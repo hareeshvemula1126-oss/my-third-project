@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Weather Detector</title>
+  <style>
+    :root{--card-bg:#ffffff;--accent:#0066cc;--muted:#666}
+    *{box-sizing:border-box;font-family:Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial}
+    body{margin:0;background:linear-gradient(180deg,#e9f2ff 0%, #f7fbff 100%);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+    .card{width:100%;max-width:520px;background:var(--card-bg);border-radius:14px;box-shadow:0 8px 30px rgba(10,30,60,0.08);padding:20px}
+    header{display:flex;align-items:center;justify-content:space-between}
+    h1{font-size:1.25rem;margin:0}
+    p.lead{margin:6px 0 18px;color:var(--muted);font-size:.95rem}
+
+    .controls{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+    input[type=text]{flex:1;padding:10px;border-radius:8px;border:1px solid #e3e9f3}
+    button{padding:10px 12px;border-radius:8px;border:0;background:var(--accent);color:#fff;cursor:pointer}
+
+    .meta{display:flex;gap:12px;align-items:center;margin-bottom:12px}
+    .meta .chip{background:#f3f7ff;padding:6px 10px;border-radius:999px;font-weight:600}
+
+    .result{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center}
+    .left{min-width:0}
+    .temp{font-size:2.8rem;font-weight:700}
+    .desc{font-size:1rem;color:var(--muted)}
+    .icon{width:96px;height:96px;display:flex;align-items:center;justify-content:center}
+
+    .details{margin-top:12px;display:flex;gap:12px;flex-wrap:wrap}
+    .detail{flex:1;min-width:110px;background:#fbfdff;border-radius:10px;padding:10px;border:1px solid #eef4ff}
+    .muted{color:var(--muted);font-size:.9rem}
+
+    .small{font-size:.85rem}
+    .center{display:flex;align-items:center;gap:10px}
+
+    footer{margin-top:14px;text-align:right;color:var(--muted);font-size:.85rem}
+
+    @media (max-width:420px){.temp{font-size:2rem}.icon{width:72px;height:72px}}
+  </style>
+</head>
+<body>
+  <section class="card" role="application" aria-label="Weather detector">
+    <header>
+      <div>
+        <h1>Weather Detector</h1>
+        <p class="lead">Automatically detect weather for your location or search by city.</p>
+      </div>
+      <div class="meta">
+        <div class="chip" id="unitToggle">°C</div>
+      </div>
+    </header>
+
+    <div class="controls">
+      <input type="text" id="cityInput" placeholder="Enter city name (e.g. London)" aria-label="City name" />
+      <button id="searchBtn">Search</button>
+      <button id="locBtn">Use my location</button>
+    </div>
+
+    <div id="status" class="small muted">Idle</div>
+
+    <div id="weatherCard" style="display:none;margin-top:12px">
+      <div class="result">
+        <div class="left">
+          <div class="temp" id="temp">--°</div>
+          <div class="desc" id="desc">—</div>
+          <div class="small muted" id="place">—</div>
+        </div>
+        <div class="icon" id="icon" aria-hidden="true">
+          <!-- weather icon will be inserted here -->
+        </div>
+      </div>
+
+      <div class="details">
+        <div class="detail center"><div><div class="small muted">Humidity</div><div id="humidity">--%</div></div></div>
+        <div class="detail center"><div><div class="small muted">Wind</div><div id="wind">-- m/s</div></div></div>
+        <div class="detail center"><div><div class="small muted">Pressure</div><div id="pressure">-- hPa</div></div></div>
+        <div class="detail center"><div><div class="small muted">Sunrise</div><div id="sunrise">--:--</div></div></div>
+      </div>
+    </div>
+
+    <footer>Tip: Replace <code>YOUR_API_KEY</code> in the script with your OpenWeatherMap API key.</footer>
+  </section>
+
+  <script>
+    // --------------------------
+    // Configuration
+    // --------------------------
+    // Get a free API key at https://openweathermap.org/api and paste it below
+    const OWM_API_KEY = 'YOUR_API_KEY'; // <-- replace with your API key
+    const OWM_BASE = 'https://api.openweathermap.org/data/2.5/weather';
+
+    // --------------------------
+    // Helpers
+    // --------------------------
+    const $ = id => document.getElementById(id);
+    let useCelsius = true;
+    const status = $('status');
+
+    function setStatus(msg){ status.textContent = msg; }
+
+    function kelvinToC(k){ return k - 273.15; }
+    function toFixedNoTrailing(v, digits=1){ return Number.parseFloat(v).toFixed(digits).replace(/\.0+$/,'') }
+
+    function formatTimeFromUnix(ts, tzOffsetSeconds){
+      // ts (seconds) from API is in UTC; tzOffsetSeconds is seconds shift for local timezone of the location
+      const d = new Date((ts + tzOffsetSeconds)*1000);
+      // show HH:MM
+      return d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+    }
+
+    function makeIcon(weather){
+      // Simple icon set using OpenWeather icons (no external fetch required if internet available)
+      // We'll use the icon code from OWM and embed an <img>
+      const img = document.createElement('img');
+      img.alt = weather.description || 'weather';
+      img.width = 96; img.height = 96; img.loading = 'lazy';
+      img.src = `https://openweathermap.org/img/wn/${weather.icon}@2x.png`;
+      img.style.filter = 'drop-shadow(0 6px 18px rgba(10,30,60,0.08))';
+      return img;
+    }
+
+    // --------------------------
+    // Render
+    // --------------------------
+    function showWeather(data){
+      if(!data) return;
+      $('weatherCard').style.display = 'block';
+      $('desc').textContent = data.weather[0].description.replace(/\b\w/g, c => c.toUpperCase());
+      $('place').textContent = `${data.name}, ${data.sys && data.sys.country ? data.sys.country : ''}`;
+
+      const tempK = data.main.temp; // kelvin
+      const tempC = kelvinToC(tempK);
+      const tempF = (tempC * 9/5) + 32;
+      const displayTemp = useCelsius ? `${toFixedNoTrailing(tempC,1)}°C` : `${toFixedNoTrailing(tempF,1)}°F`;
+      $('temp').textContent = displayTemp;
+
+      $('humidity').textContent = data.main.humidity + '%';
+      $('pressure').textContent = data.main.pressure + ' hPa';
+      $('wind').textContent = (data.wind && data.wind.speed ? data.wind.speed : '-') + ' m/s';
+
+      // sunrise: use sys.sunrise (seconds) and timezone offset from data.timezone (seconds)
+      if(data.sys && data.sys.sunrise && typeof data.timezone !== 'undefined'){
+        $('sunrise').textContent = formatTimeFromUnix(data.sys.sunrise, data.timezone);
+      } else $('sunrise').textContent = '--:--';
+
+      const iconEl = $('icon');
+      iconEl.innerHTML = '';
+      iconEl.appendChild(makeIcon(data.weather[0]));
+
+      setStatus('Updated: ' + new Date().toLocaleString());
+    }
+
+    // --------------------------
+    // Fetching
+    // --------------------------
+    async function fetchByCoords(lat, lon){
+      setStatus('Fetching weather...');
+      try{
+        const url = `${OWM_BASE}?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&appid=${OWM_API_KEY}`;
+        const res = await fetch(url);
+        if(!res.ok) throw new Error('Network response was not ok ' + res.status);
+        const data = await res.json();
+        if(data.cod && data.cod !== 200) throw new Error(data.message || 'API error');
+        showWeather(data);
+      }catch(err){
+        setStatus('Error: ' + err.message);
+      }
+    }
+
+    async function fetchByCity(city){
+      if(!city) return setStatus('Enter a city name or use your location.');
+      setStatus('Searching ' + city + '...');
+      try{
+        const url = `${OWM_BASE}?q=${encodeURIComponent(city)}&appid=${OWM_API_KEY}`;
+        const res = await fetch(url);
+        if(!res.ok) {
+          const text = await res.text();
+          throw new Error('Network error ' + res.status + (text ? (': '+text) : ''));
+        }
+        const data = await res.json();
+        if(data.cod && data.cod !== 200) throw new Error(data.message || 'API error');
+        showWeather(data);
+      }catch(err){
+        setStatus('Error: ' + err.message);
+      }
+    }
+
+    // --------------------------
+    // Geolocation
+    // --------------------------
+    function useGeolocation(){
+      if(!navigator.geolocation) return setStatus('Geolocation not supported in this browser.');
+      setStatus('Requesting location...');
+      navigator.geolocation.getCurrentPosition(pos => {
+        const {latitude, longitude} = pos.coords;
+        fetchByCoords(latitude, longitude);
+      }, err => {
+        setStatus('Location access denied or unavailable: ' + (err.message || err.code));
+      }, {timeout:12000});
+    }
+
+    // --------------------------
+    // Events
+    // --------------------------
+    document.addEventListener('DOMContentLoaded', ()=>{
+      const searchBtn = $('searchBtn');
+      const locBtn = $('locBtn');
+      const cityInput = $('cityInput');
+      const unitToggle = $('unitToggle');
+
+      // unit toggle click
+      unitToggle.addEventListener('click', ()=>{
+        useCelsius = !useCelsius;
+        unitToggle.textContent = useCelsius ? '°C' : '°F';
+        // if weather is visible, refresh displayed temperature (no API call needed)
+        const cardVisible = $('weatherCard').style.display !== 'none';
+        if(cardVisible){
+          // read current temp from DOM (we stored kelvin in a data attr? no) -> instead, re-fetch last shown place if available
+          // Simpler: attempt to re-run search using current place value
+          const place = $('place').textContent.split(',')[0];
+          if(place) fetchByCity(place);
+        }
+      });
+
+      searchBtn.addEventListener('click', ()=>{
+        const q = cityInput.value.trim();
+        fetchByCity(q);
+      });
+
+      cityInput.addEventListener('keypress', (e)=>{
+        if(e.key === 'Enter') searchBtn.click();
+      });
+
+      locBtn.addEventListener('click', ()=> useGeolocation());
+
+      // Try to detect automatically on first load (non-intrusive): only if API key is present
+      if(OWM_API_KEY && OWM_API_KEY !== 'YOUR_API_KEY'){
+        // attempt geolocation silently
+        try{ useGeolocation(); }catch(e){ /* ignore */ }
+      } else {
+        setStatus('No API key set. Enter your OpenWeatherMap API key in the HTML to enable auto lookup.');
+      }
+    });
+  </script>
+</body>
+</html>
